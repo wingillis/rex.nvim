@@ -5,7 +5,12 @@ local agents = require("rex-nvim.agents")
 local dispatch = require("rex-nvim.dispatch")
 local ui = require("rex-nvim.ui")
 
-M.config = { prefix = "<leader>a", keymaps = true, clear_after_send = true }
+M.config = {
+  prefix = "<leader>a",
+  keymaps = true,
+  clear_after_send = true,
+  closing_instruction = prompt.DEFAULT_CLOSING_INSTRUCTION,
+}
 
 -- Callback of each default keymap this plugin set, by mode and keys. setup()
 -- can run more than once (the sidebar daemon calls it again after the user's
@@ -106,18 +111,6 @@ function M.list_comments()
   })
 end
 
-function M._git_context(cwd)
-  local ok, r = pcall(function()
-    return vim.system({ "git", "rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD" },
-      { text = true, cwd = cwd }):wait()
-  end)
-  if not ok or r.code ~= 0 then return nil end
-  local root, branch = r.stdout:match("([^\n]*)\n([^\n]*)")
-  if not root then return nil end
-  return string.format("repo: %s, branch: %s",
-    vim.fn.fnamemodify(vim.trim(root), ":t"), vim.trim(branch))
-end
-
 -- Single funnel for every send (pending comments and bare references alike), so
 -- the agent resolution, the picker fallback, and the "agent is working" warning
 -- all live in exactly one place. `build_payload(agent)` runs once the agent is
@@ -161,11 +154,11 @@ function M.send_all(opts)
   for _, c in ipairs(list) do
     table.insert(items, { comment = c, snippet = comments.snippet(c.id) })
   end
-  local first_file = list[1].file
-  local cwd = first_file ~= "" and vim.fn.fnamemodify(first_file, ":h") or nil
-  local header_context = M._git_context(cwd)
   deliver_to_agent(function(agent)
-    return prompt.format(items, { header_context = header_context, cwd = agent.cwd })
+    return prompt.format(items, {
+      cwd = agent.cwd,
+      closing_instruction = M.config.closing_instruction,
+    })
   end, opts, function(agent)
     if M.config.clear_after_send then
       for _, c in ipairs(list) do

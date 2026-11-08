@@ -1,20 +1,43 @@
 local M = {}
 
+-- Default closing line of a formatted batch. setup() exposes this as the
+-- `closing_instruction` option; keeping the constant here also lets
+-- prompt.format be used on its own without going through init.
+M.DEFAULT_CLOSING_INSTRUCTION = "Please address each comment."
+
+-- Only the first few lines of a selection are useful as context. A long block
+-- buries its own comment (and the next one) under quoted code, so it is cut
+-- short and the cut is called out instead of being silent.
+local MAX_SNIPPET_LINES = 3
+
 function M.format(items, opts)
   opts = opts or {}
-  local header = "Code review comments from my editor"
-  if opts.header_context then header = header .. " (" .. opts.header_context .. ")" end
-  local lines = { header .. ":", "" }
+  local lines = { "Code review comments from my editor:", "" }
   for i, item in ipairs(items) do
     local c = item.comment
     table.insert(lines, string.format("%d. %s", i, M.location(c, opts.cwd)))
-    for j = 1, math.min(3, #(item.snippet or {})) do
-      table.insert(lines, "   > " .. item.snippet[j])
+    local snippet = item.snippet or {}
+    if #snippet > 0 then
+      -- The tags mark quoted text as code context rather than instructions,
+      -- so an agent does not read a selected line as something to do.
+      table.insert(lines, "   <code_context>")
+      for j = 1, math.min(MAX_SNIPPET_LINES, #snippet) do
+        table.insert(lines, "   > " .. snippet[j])
+      end
+      local omitted = #snippet - MAX_SNIPPET_LINES
+      if omitted > 0 then
+        table.insert(lines, string.format("   … %d more %s omitted", omitted,
+          omitted == 1 and "line" or "lines"))
+      end
+      table.insert(lines, "   </code_context>")
     end
     table.insert(lines, "   Comment: " .. c.text)
     table.insert(lines, "")
   end
-  table.insert(lines, "Please address each comment. Reply with what you changed per item.")
+  local closing = opts.closing_instruction
+  if closing == nil then closing = M.DEFAULT_CLOSING_INSTRUCTION end
+  -- An empty string means "no closing line at all" rather than "use default".
+  if closing ~= "" then table.insert(lines, closing) end
   return table.concat(lines, "\n")
 end
 
@@ -48,7 +71,7 @@ function M.location(item, cwd)
 end
 
 -- A bare file:line citation for dropping into a half-typed message: no header,
--- no code, no git context. Ends with a space so the sentence carries on where
+-- no code, no comment text. Ends with a space so the sentence carries on where
 -- the reference stops.
 function M.format_ref(item, opts)
   opts = opts or {}

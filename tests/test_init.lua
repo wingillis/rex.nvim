@@ -129,15 +129,6 @@ T.test("init: edit_comment updates text and refreshes its callout", function()
   T.ok(callout_text and callout_text:find("new text", 1, true), "callout shows edited text")
 end)
 
-T.test("init: git context returns nil when git cannot spawn", function()
-  local original = vim.system
-  vim.system = function() error("ENOENT: git") end
-  local ok, context = pcall(hn._git_context)
-  vim.system = original
-  T.ok(ok)
-  T.eq(context, nil)
-end)
-
 T.test("init: send_all formats, dispatches, clears", function()
   comments.clear()
   local b = vim.api.nvim_create_buf(false, true)
@@ -163,6 +154,42 @@ T.test("init: send_all formats, dispatches, clears", function()
   T.ok(sent[2]:find("> alpha", 1, true))
   T.eq(sent[3].submit, false)
   T.eq(comments.list(), {}, "clear_after_send default clears comments")
+end)
+
+T.test("init: setup exposes a configurable closing_instruction", function()
+  local saved = vim.deepcopy(hn.config)
+  T.eq(hn.config.closing_instruction, "Please address each comment.")
+  hn.setup({ closing_instruction = "Do these edits, then run the tests." })
+  T.eq(hn.config.closing_instruction, "Do these edits, then run the tests.")
+  hn.config = saved
+end)
+
+T.test("init: send_all passes the configured closing_instruction to the prompt", function()
+  comments.clear()
+  local b = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, { "alpha" })
+  vim.api.nvim_buf_set_name(b, "/tmp/hn-closing.lua")
+  comments.add(b, { start_line = 1, end_line = 1 }, "check this")
+
+  local ui = require("rex-nvim.ui")
+  local dispatch = require("rex-nvim.dispatch")
+  local agents = require("rex-nvim.agents")
+  local sent = {}
+  local saved = vim.deepcopy(hn.config)
+  local o1, o2, o3 = ui.pick_agent, dispatch.send, agents.list
+  hn.setup({ closing_instruction = "Do these edits, then run the tests." })
+  ui.pick_agent = function() error("picker must not open for a lone agent") end
+  dispatch.send = function(_, text) sent = { text }; return true end
+  agents.list = function() return { { block_id = "wZ:p9", title = "pi", status = "idle", cwd = "/tmp" } } end
+
+  hn.send_all({ submit = false })
+  ui.pick_agent, dispatch.send, agents.list = o1, o2, o3
+  hn.config = saved
+
+  T.ok(sent[1]:find("Do these edits, then run the tests.", 1, true))
+  T.ok(not sent[1]:find("Please address each comment", 1, true))
+  T.ok(sent[1]:find("<code_context>", 1, true), "code context tags reach the agent")
+  T.ok(not sent[1]:find("repo:", 1, true), "no git context in the payload")
 end)
 
 T.test("init: send_all warns once when the resolved agent is working", function()

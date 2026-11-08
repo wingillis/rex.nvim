@@ -7,13 +7,13 @@ https://github.com/user-attachments/assets/47bc945d-6377-4df5-80a6-93bd219fd1b6
 Code-review comments in Neovim, sent to the coding agent running next to you
 in Rex. Comment lines or a selection like a code review,
 then paste them all into any agent in your Rex session (claude, codex, pi, …)
-with file:line and git context.
+with file:line and code context.
 
 ## Features
 
 - **Code annotations you send to the agent.** Comment lines or a selection
   like a code review. Then send them all to an agent in the session, with
-  file:line and git context.
+  file:line and the highlighted code.
 - **Inline file:line references.** Drop `path:12-20` into the agent's input
   mid-sentence.
 
@@ -73,11 +73,40 @@ stay in the input box); `submit` then presses Enter with `rex send-key`.
 so you can mention code mid-sentence. It never submits.
 
 Comments are ephemeral by design: in-memory only, extmark-tracked (they follow
-your edits), cleared after a successful send. The sent prompt includes each
-comment's file:line plus the repo and branch, so the agent has context.
+your edits), cleared after a successful send.
 
 For a pending-comment indicator (`● 3`) in your statusline:
 `require("rex-nvim").statusline()`.
+
+## Prompt format
+
+A batch of comments goes out as one plain-text prompt:
+
+```text
+Code review comments from my editor:
+
+1. lua/rex-nvim/prompt.lua:5
+   <code_context>
+   > local M = {}
+   </code_context>
+   Comment: rename this
+
+2. lua/rex-nvim/init.lua:120-124
+   <code_context>
+   > local list = comments.list()
+   > if #list == 0 then
+   >   vim.notify(...)
+   … 1 more line omitted
+   </code_context>
+   Comment: guard the empty case
+
+Please address each comment.
+```
+
+The highlighted lines sit inside `<code_context>` tags so they read as code,
+not instructions. Only the first three lines of a selection are included; a
+longer one gets a `… N more lines omitted` note inside the tags. The last line
+is the `closing_instruction` config option.
 
 ## Config
 
@@ -86,6 +115,7 @@ require("rex-nvim").setup({
   prefix = "<leader>a",     -- keymap prefix
   keymaps = true,           -- set false to define your own
   clear_after_send = true,  -- comments are ephemeral by design
+  closing_instruction = "Please address each comment.", -- last line of the prompt; "" omits it
 })
 ```
 

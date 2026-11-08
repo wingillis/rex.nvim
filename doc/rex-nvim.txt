@@ -3,7 +3,7 @@ INTRODUCTION                                                        *rex-nvim*
 rex-nvim adds code annotations that you send to coding agents (claude, codex,
 pi, ...) running in other panes of your Rex session. Comment a line or a
 selection like a code review, list pending comments, then send them all to an
-agent — with file:line and git context. Or send nothing but a file:line
+agent — with file:line and code context. Or send nothing but a file:line
 reference, dropped into a message you are still typing
 (|rex-nvim.ref_range()|).
 
@@ -116,8 +116,14 @@ rex-nvim.setup({opts}) ~
     prefix = "<leader>a",     -- prefix for the default keymaps
     keymaps = true,           -- set false to bind your own
     clear_after_send = true,  -- clear comments after a successful send
+    closing_instruction = "Please address each comment.", -- last line of the prompt
   })
 <
+
+`closing_instruction` is the final line of the formatted prompt. Set it to
+`""` to omit that line entirely. Each comment's highlighted lines are wrapped
+in `<code_context>` tags and capped at three lines; a longer selection gets a
+`… N more lines omitted` note inside the tags instead of the omitted lines.
 
 Suggested keymaps: ~
 
@@ -239,7 +245,8 @@ rex-nvim.send_all({opts}) ~
   Send all pending comments to an agent: the lone agent in the session, or
   the single agent in this nvim's window (tab); otherwise one picked via
   vim.ui.select. The comments go out as a formatted prompt with file:line
-  and git context. Each path
+  locations and the highlighted lines wrapped in `<code_context>` tags; the
+  last line is the |rex-nvim-config| option `closing_instruction`. Each path
   is shortened against the receiving agent's cwd (a file outside it stays
   absolute), and a single line collapses to `path:12`, the same spelling as
   |rex-nvim.ref_range()|. A span inside one line is `path:12:5-9`
@@ -256,7 +263,7 @@ rex-nvim.send_all({opts}) ~
 rex-nvim.ref_range({start_line}, {end_line}) ~
   Send a bare `path:line` reference for a 1-indexed, inclusive line range to
   an agent, with a trailing space and nothing else: no comment, no code, no
-  git context. A single-line range collapses to `path:12`. The path is
+  header. A single-line range collapses to `path:12`. The path is
   shortened against the cwd of the agent that receives it; a file outside
   that cwd keeps its absolute path. Never submits, and never touches pending
   comments. A buffer with no file name is refused with a warning; a buffer

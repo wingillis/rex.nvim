@@ -19,7 +19,7 @@ with file:line and code context.
 
 ## Requirements
 
-nvim ≥ 0.10 · `rex` on PATH · nvim running inside a Rex session
+nvim ≥ 0.10 · nvim running inside a Rex session (`REX_SESSION` and `REX_SERVER` set)
 
 ## Install
 
@@ -64,8 +64,10 @@ to Rex. Sending skips the picker when the target is obvious: the lone agent in
 the session, or the single agent in the same tab as nvim. The picker only
 appears when two or more agents could plausibly be meant.
 
-Text is pasted with `rex send` (as a bracketed paste, so multi-line prompts
-stay in the input box); `submit` then presses Enter with `rex send-key`.
+The plugin talks to the Rex server directly over its control socket
+(`REX_SERVER`) and never spawns the `rex` CLI. Text is sent as a paste event
+(bracketed, so multi-line prompts stay in the input box); `submit` then sends
+an Enter key event. A dropped connection is reopened on the next call.
 
 ## References
 
@@ -116,8 +118,30 @@ require("rex-nvim").setup({
   keymaps = true,           -- set false to define your own
   clear_after_send = true,  -- comments are ephemeral by design
   closing_instruction = "Please address each comment.", -- last line of the prompt; "" omits it
+  agent_scope = "session",  -- or "tab": only agents in nvim's tab count
+  preferred_agent = false,  -- agent to prefer, and to start when none is found
+  focus_agent = false,      -- move Rex's focus to the agent after a send
 })
 ```
+
+`preferred_agent` is a command (`"claude"`, `{ "codex", "--full-auto" }`) or a
+table:
+
+```lua
+preferred_agent = {
+  cmd = "claude",
+  split = "right",  -- right | left | below | above
+  ratio = 30,       -- percent of the space the agent gets (default 50)
+  float = true,     -- a floating pane on that edge instead of a split
+  submit = true,    -- submit the message that started it
+},
+```
+
+With several agents around, the one running `cmd` wins without a picker.
+With none (in scope), it starts beside nvim, in nvim's cwd, and the send goes
+out as soon as it is ready to take a paste. `submit` only covers that first
+send; `:Rex ref` never submits. If the agent exits before it is ready, you get
+an error and its pane stays open so you can read why.
 
 ## Tests
 

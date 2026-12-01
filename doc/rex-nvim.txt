@@ -7,10 +7,11 @@ agent — with file:line and code context. Or send nothing but a file:line
 reference, dropped into a message you are still typing
 (|rex-nvim.ref_range()|).
 
-Agents are found with the `rex` CLI: every other pane (block) in the current
-session whose foreground program is a known agent, or that reports a status
-through Rex (OSC 7501), is a candidate. Text is pasted with `rex send`; a
-submit also presses Enter with `rex send-key`.
+Agents are found by asking the Rex server over its control socket
+(`REX_SERVER`); no `rex` process is spawned. Every other pane (block) in the
+current session whose foreground program is a known agent, or that reports a
+status through Rex (OSC 7501), is a candidate. Text is sent as a paste event;
+a submit also sends an Enter key event.
 
 Links:
 - Repository: https://github.com/rawnly/rex.nvim
@@ -60,7 +61,7 @@ REQUIREMENTS                                           *rex-nvim-requirements*
 
 - Neovim >= 0.10
 - nvim running inside a Rex session (`REX_SESSION` set)
-- The `rex` CLI available on PATH (lists agents, sends comments)
+- `REX_SERVER` set to the server's unix socket (Rex sets it in every pane)
 ================================================================================
 INSTALLATION                                           *rex-nvim-installation*
 
@@ -117,6 +118,9 @@ rex-nvim.setup({opts}) ~
     keymaps = true,           -- set false to bind your own
     clear_after_send = true,  -- clear comments after a successful send
     closing_instruction = "Please address each comment.", -- last line of the prompt
+    agent_scope = "session",  -- or "tab": only agents in nvim's tab count
+    preferred_agent = false,  -- agent to prefer, and to start when none is found
+    focus_agent = false,      -- move Rex's focus to the agent after a send
   })
 <
 
@@ -124,6 +128,21 @@ rex-nvim.setup({opts}) ~
 `""` to omit that line entirely. Each comment's highlighted lines are wrapped
 in `<code_context>` tags and capped at three lines; a longer selection gets a
 `… N more lines omitted` note inside the tags instead of the omitted lines.
+
+  `preferred_agent` is false, a command (`"claude"`, `{ "codex", "-a" }`), or
+  a table with these fields:
+    cmd     command string or argv list (required)
+    split   right, left, below or above (default right)
+    ratio   percent of the space the agent gets (default 50)
+    float   true for a floating pane on that edge instead of a split
+    submit  true to submit the message that started the agent
+
+  Among several agents, the one running `cmd` is chosen without a picker.
+  When a send finds no agent in scope, `cmd` starts beside nvim, in nvim's
+  cwd, and the send goes out once the agent turns on bracketed paste (it is
+  reading input then). `submit` applies to that send only; references are
+  never submitted. If the agent exits first, or isn't ready within 20
+  seconds, the send fails with an error and the pane stays open.
 
 Suggested keymaps: ~
 

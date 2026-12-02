@@ -56,6 +56,15 @@ T.test("prompt: no snippet means no empty code_context tags", function()
   T.ok(s:find("1. a.rs:1\n   Comment: c", 1, true))
 end)
 
+T.test("prompt: a multi-line comment stays one indented item", function()
+  local s = prompt.format({
+    { comment = { file = "a.rs", start_line = 1, end_line = 1, text = "first\nsecond" }, snippet = {} },
+  }, { closing_instruction = "" })
+  T.eq(s, table.concat({
+    "Code review comments from my editor:", "", "1. a.rs:1", "   Comment: first", "   second", "",
+  }, "\n"))
+end)
+
 T.test("prompt: closing_instruction is configurable, empty disables it", function()
   local item = { comment = { file = "a.rs", start_line = 1, end_line = 1, text = "c" }, snippet = {} }
   local custom = prompt.format({ item }, { closing_instruction = "Fix these, then run the tests." })

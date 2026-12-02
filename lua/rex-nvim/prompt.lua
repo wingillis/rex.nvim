@@ -31,7 +31,8 @@ function M.format(items, opts)
       end
       table.insert(lines, "   </code_context>")
     end
-    table.insert(lines, "   Comment: " .. c.text)
+    -- Continuation lines are indented too, so a multi-line comment stays one item.
+    table.insert(lines, "   Comment: " .. c.text:gsub("\n", "\n   "))
     table.insert(lines, "")
   end
   local closing = opts.closing_instruction

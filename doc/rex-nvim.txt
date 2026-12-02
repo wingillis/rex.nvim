@@ -40,6 +40,16 @@ An annotated block is drawn as three layers:
 Comments are tracked with extmarks, so they follow your edits. They are
 ephemeral by design: in-memory only, cleared after a successful send.
 
+Comment text is typed in a floating scratch buffer rather than on the
+command line, so <Esc> only leaves insert mode: you can fix a word with
+normal-mode editing (`b`, `ciw`, `diw`, ...) without losing the comment.
+<CR> in either mode keeps the text, `q` drops it, as does closing the window
+any other way (`:q`). The buffer is a plain scratch buffer, so `o`, pasted
+snippets and the rest of Vim work as usual; a multi-line comment renders as a
+multi-line callout and as one item in the prompt. Set `input = "prompt"` in
+|rex-nvim.setup()| to keep |vim.ui.input| instead (for a dressing.nvim or
+snacks.nvim replacement).
+
 A characterwise (|v|) selection inside a line comments just that span: the
 agent receives only the selected text, located as `path:12:5-9` (1-indexed
 byte columns, inclusive, as in |col()|). A span over several lines sends the
@@ -121,8 +131,15 @@ rex-nvim.setup({opts}) ~
     agent_scope = "session",  -- or "tab": only agents in nvim's tab count
     preferred_agent = false,  -- agent to prefer, and to start when none is found
     focus_agent = false,      -- move Rex's focus to the agent after a send
+    input = "float",          -- "float": floating buffer editor; "prompt": vim.ui.input
   })
 <
+
+`input` picks how comment text is entered. `"float"` (the default) opens a
+floating scratch buffer with normal-mode editing: <Esc> only leaves insert
+mode, <CR> (either mode) keeps the text, `q` drops it, and so does closing the
+window any other way. `"prompt"` keeps |vim.ui.input|, so a replacement you
+installed (dressing.nvim, snacks.nvim) keeps handling it.
 
 `closing_instruction` is the final line of the formatted prompt. Set it to
 `""` to omit that line entirely. Each comment's highlighted lines are wrapped
@@ -222,7 +239,8 @@ rex-nvim.setup({opts}) ~
                                                     *rex-nvim.comment_range()*
 rex-nvim.comment_range({start_line}, {end_line}) ~
   Add a comment over a 1-indexed, inclusive line range in the current
-  buffer. Prompts for the comment text via vim.ui.input.
+  buffer. Prompts for the comment text in the floating comment editor
+  (see |rex-nvim-config| `input`).
   Parameters: ~
     {start_line} (`integer`) First line of the range.
     {end_line} (`integer`) Last line of the range (inclusive).
@@ -249,6 +267,8 @@ rex-nvim.list_comments() ~
 rex-nvim.edit_comment({comment}, {on_done}) ~
   Edit a comment's text in place and refresh its decoration. The comment
   is briefly undecorated while editing, then re-decorated with the new text.
+  The editor opens on the current text; <CR> keeps it, `q` (or `:q`) drops
+  the edit.
   Parameters: ~
     {comment} (`rex.Comment`) The comment to edit.
     {on_done} (`function|nil`) Optional callback fired when the input closes.

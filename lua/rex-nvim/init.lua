@@ -19,6 +19,11 @@ M.config = {
   preferred_agent = false,
   -- Move Rex's focus to the agent after a send.
   focus_agent = false,
+  -- How comment text is entered. "float" opens a floating scratch buffer with
+  -- normal-mode editing (<Esc> only changes mode; <CR> keeps, q drops);
+  -- "prompt" keeps vim.ui.input, for a replacement you would rather use
+  -- (dressing.nvim, snacks.nvim) or the stock command-line prompt.
+  input = "float",
 }
 
 -- Callback of each default keymap this plugin set, by mode and keys. setup()
@@ -67,11 +72,26 @@ function M.setup(config)
   end
 end
 
+-- Text entry for comment text, per the `input` option. opts and on_done follow
+-- vim.ui.input: { prompt =, default = }, and on_done(text?) with nil on cancel.
+local function input(opts, on_done)
+  if M.config.input == "prompt" then
+    vim.ui.input(opts, on_done)
+  else
+    ui.input(opts, on_done)
+  end
+end
+
 -- Internal primitive behind comment_line(), comment_selection(), and :Rex comment.
 -- span is { start_line = n, end_line = n, cols = { start_col, end_col }? }.
 local function comment_span(span)
   local bufnr = vim.api.nvim_get_current_buf()
-  ui.input_comment(function(text)
+  input({ prompt = "Comment: " }, function(text)
+    -- Cancelled, or nothing typed: no comment.
+    text = text and vim.trim(text)
+    if not text or text == "" then
+      return
+    end
     local id = comments.add(bufnr, span, text)
     ui.decorate(id)
   end)
@@ -94,7 +114,8 @@ end
 -- Edit a comment's text in place (undecorate → edit → re-decorate so the callout
 -- reflects the new text). `on_done` (optional) fires after the input closes.
 function M.edit_comment(c, on_done)
-  vim.ui.input({ prompt = "Edit comment: ", default = c.text }, function(t)
+  input({ prompt = "Edit comment: ", default = c.text }, function(t)
+    t = t and vim.trim(t)
     if t and t ~= "" and t ~= c.text then
       ui.undecorate(c.id)
       comments.edit(c.id, t)

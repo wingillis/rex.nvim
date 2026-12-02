@@ -56,6 +56,21 @@ Or call the Lua API directly (`comment_line`, `comment_selection`,
 `ref_line`, `ref_selection`, `ref_range(s, e)`).
 See `:help rex-nvim` for the full reference.
 
+## Writing a comment
+
+Comment text is typed in a small floating buffer, not on the command line,
+so `<Esc>` only leaves insert mode: hit it freely, fix a word with `b`, `ciw`,
+`diw`, … and carry on. The editor is a normal scratch buffer -- anything that
+works in a buffer works here, including `o` for a second line or pasting a
+snippet (multi-line comments render as a multi-line callout).
+
+- `⏎` (insert or normal mode) keeps the text
+- `q` drops it; so does closing the window any other way (`:q`)
+- the window grows with the text, and opens on the existing text when editing
+
+Set `input = "prompt"` to keep `vim.ui.input` instead, e.g. because you have
+replaced it with dressing.nvim or snacks.nvim and prefer that.
+
 ## Finding the agent
 
 Agents are the other panes in your Rex session whose foreground program is a
@@ -121,6 +136,7 @@ require("rex-nvim").setup({
   agent_scope = "session",  -- or "tab": only agents in nvim's tab count
   preferred_agent = false,  -- agent to prefer, and to start when none is found
   focus_agent = false,      -- move Rex's focus to the agent after a send
+  input = "float",          -- "float": edit comments in a floating buffer; "prompt": vim.ui.input
 })
 ```
 

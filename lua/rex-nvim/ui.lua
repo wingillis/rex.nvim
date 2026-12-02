@@ -113,19 +113,121 @@ function M.visual_range()
   return span.start_line, span.end_line
 end
 
-function M.input_comment(on_done)
-  vim.ui.input({ prompt = "Comment: " }, function(text)
-    if text and text ~= "" then
-      on_done(text)
+-- Text entry in a floating scratch buffer, as an alternative to vim.ui.input.
+-- The stock prompt is the command line: <Esc> means "cancel" and the only
+-- editing is Ctrl-W, so reaching for <Esc> to fix a word throws the comment
+-- away. Here <Esc> only changes mode -- the whole normal-mode toolkit is at
+-- hand while composing -- and the footer names the keys that end the session:
+-- <CR> (either mode) keeps the text, `q` drops it, and closing the window any
+-- other way (:q) drops it too, as vim.ui.input does.
+-- opts mirrors vim.ui.input ({ prompt =, default = }); on_done receives the
+-- text, trimmed and with lines joined by "\n", or nil when dropped.
+function M.input(opts, on_done)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].filetype = "rex-nvim-comment"
+  local default = vim.split(opts.default or "", "\n", { plain = true })
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, default)
+  local title = "💬 " .. (opts.prompt or ""):gsub(":%s*$", "")
+
+  -- Rows the buffer takes at `width` columns with 'wrap' on, so the window can
+  -- grow with the text instead of hiding wrapped lines below the fold. (The
+  -- cursor at the end of a line that exactly fills a row stays on that row.)
+  local function wrapped_rows(width)
+    local rows = 0
+    for _, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+      rows = rows + math.max(1, math.ceil(vim.fn.strdisplaywidth(line) / width))
     end
-  end)
+    return math.min(rows, 10)
+  end
+
+  local function win_config()
+    local width = math.min(vim.o.columns - 6, math.max(60, vim.fn.strdisplaywidth(opts.default or "") + 2))
+    local height = wrapped_rows(width)
+    return {
+      relative = "editor",
+      width = width,
+      height = height,
+      row = math.max(0, math.floor((vim.o.lines - height) / 2)),
+      col = math.max(0, math.floor((vim.o.columns - width) / 2)),
+      style = "minimal",
+      border = "rounded",
+      title = { { " " .. title .. " ", "RexNvimCommentText" } },
+      title_pos = "center",
+      footer = { { " ⏎ done  ·  q cancel ", "Comment" } },
+      footer_pos = "center",
+      -- Above the comment list, which opens this editor from its own <CR>.
+      zindex = 60,
+    }
+  end
+
+  local win = vim.api.nvim_open_win(buf, true, win_config())
+  vim.wo[win].wrap = true
+
+  local grp = vim.api.nvim_create_augroup("RexNvimInput" .. buf, { clear = true })
+  local code_was_inserting = vim.api.nvim_get_mode().mode:match("^[iR]") ~= nil
+  local done = false
+  local function finish(text)
+    if done then
+      return
+    end
+    done = true
+    pcall(vim.api.nvim_del_augroup_by_id, grp)
+    -- Insert mode belongs to the editor, not the buffer: left running when the
+    -- window closes it carries on into the code window underneath. Restore
+    -- that window's own mode instead -- a stopped insert only ends once the
+    -- main loop resumes, so re-entering it has to wait for the iteration after.
+    if vim.api.nvim_get_mode().mode:match("^[iR]") then
+      vim.cmd("stopinsert")
+    end
+    -- Closing wipes the scratch buffer, which re-enters finish: `done` guards it.
+    if vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_win_close(win, true)
+    end
+    if code_was_inserting then
+      vim.schedule(function() vim.cmd("startinsert") end)
+    end
+    on_done(text)
+  end
+  local function confirm()
+    finish(vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")))
+  end
+
+  vim.api.nvim_create_autocmd("BufWipeout", { group = grp, buffer = buf, callback = function() finish(nil) end })
+  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+    group = grp,
+    buffer = buf,
+    callback = function()
+      if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_height(win) ~= wrapped_rows(vim.api.nvim_win_get_width(win)) then
+        vim.api.nvim_win_set_config(win, win_config())
+      end
+    end,
+  })
+
+  local function map(mode, lhs, fn)
+    vim.keymap.set(mode, lhs, fn, { buffer = buf, nowait = true, silent = true })
+  end
+  map("n", "<CR>", confirm)
+  map("i", "<CR>", confirm)
+  map("n", "q", function() finish(nil) end)
+
+  -- Insert mode, appending after the default text (after the last line of it).
+  vim.api.nvim_win_set_cursor(win, { #default, 0 })
+  vim.cmd("startinsert!")
+  return win
 end
 
 -- The callout rendered ABOVE the first annotated line. Above, not below: a note
 -- sitting under its block reads as a label for whatever code follows it.
--- The corner opens downward (╭─) into the rail beneath it.
+-- The corner opens downward (╭─) into the rail beneath it; the further lines
+-- of a multi-line comment continue the stem (│) so the block stays one shape.
 function M._callout(text)
-  return { { { "╭─ ", "RexNvimCommentSign" }, { "💬 " .. text, "RexNvimCommentText" } } }
+  local lines = {}
+  for i, line in ipairs(vim.split(text, "\n", { plain = true })) do
+    local lead = i == 1 and { "╭─ ", "RexNvimCommentSign" } or { "│  ", "RexNvimCommentSign" }
+    lines[#lines + 1] = { lead, { (i == 1 and "💬 " or "") .. line, "RexNvimCommentText" } }
+  end
+  return lines
 end
 
 function M.decorate(id)
@@ -166,8 +268,10 @@ function M.undecorate(id)
   decorations[id] = nil
 end
 
+-- One row per comment: a multi-line text shows its first line and an ellipsis.
 function M.comment_row(c)
-  return string.format("%s:%d-%d  %s", vim.fn.fnamemodify(c.file, ":t"), c.start_line, c.end_line, c.text)
+  local text = c.text:gsub("\n.*", " …")
+  return string.format("%s:%d-%d  %s", vim.fn.fnamemodify(c.file, ":t"), c.start_line, c.end_line, text)
 end
 
 -- Interactive comment list: a rounded floating box (with a shortcut-hint footer)

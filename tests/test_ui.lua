@@ -172,6 +172,16 @@ end)
 T.test("ui: comment row format", function()
   T.eq(ui.comment_row({ file = "/a/b/mod.rs", start_line = 3, end_line = 9, text = "tidy" }),
     "mod.rs:3-9  tidy")
+  T.eq(ui.comment_row({ file = "/a/b/mod.rs", start_line = 3, end_line = 3, text = "first\nsecond" }),
+    "mod.rs:3-3  first …", "a multi-line comment is one row: its first line and an ellipsis")
+end)
+
+T.test("ui: a multi-line comment is one callout block", function()
+  local lines = ui._callout("first\nsecond")
+  T.eq(lines, {
+    { { "╭─ ", "RexNvimCommentSign" }, { "💬 first", "RexNvimCommentText" } },
+    { { "│  ", "RexNvimCommentSign" }, { "second", "RexNvimCommentText" } },
+  })
 end)
 
 local function list_keymap(buf, lhs)
@@ -179,6 +189,119 @@ local function list_keymap(buf, lhs)
     if m.lhs == lhs then return m.callback end
   end
 end
+
+-- Open the editor. `press(mode, lhs)` invokes a buffer-local mapping as if
+-- typed (headless Lua has no live insert mode, so keys cannot be fed).
+local function open_input(opts)
+  local got = { calls = 0 }
+  local win = ui.input(opts or { prompt = "Comment: " }, function(text)
+    got.calls, got.text = got.calls + 1, text
+  end)
+  local buf = vim.api.nvim_win_get_buf(win)
+  local function press(mode, lhs)
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(buf, mode)) do
+      if m.lhs == lhs then
+        return m.callback
+      end
+    end
+  end
+  return { win = win, buf = buf, got = got, press = press }
+end
+
+T.test("ui: input opens a float on the default text and <CR> returns what is there", function()
+  local ed = open_input({ prompt = "Edit comment: ", default = "old text" })
+  T.ok(vim.api.nvim_win_is_valid(ed.win), "the editor is open")
+  T.eq(vim.api.nvim_win_get_config(ed.win).relative, "editor")
+  T.eq(vim.api.nvim_buf_get_lines(ed.buf, 0, -1, false), { "old text" }, "prefilled with the default")
+  local title = vim.api.nvim_win_get_config(ed.win).title[1][1]
+  T.eq(title, " 💬 Edit comment ", "the prompt becomes the title, minus its colon")
+  T.eq(vim.api.nvim_win_get_cursor(ed.win)[1], 1, "cursor on the text, ready to append")
+  T.ok(ed.press("i", "<CR>") ~= nil, "<CR> confirms from insert mode")
+  T.ok(ed.press("n", "<CR>") ~= nil, "and from normal mode")
+  T.ok(ed.press("n", "q") ~= nil, "q cancels from normal mode")
+  T.eq(ed.press("n", "<Esc>"), nil, "<Esc> stays Vim's: it only leaves insert mode, never cancels")
+
+  vim.api.nvim_buf_set_lines(ed.buf, 0, -1, false, { "new text" })
+  ed.press("n", "<CR>")()
+  T.eq(ed.got.text, "new text")
+  T.eq(ed.got.calls, 1)
+  T.ok(not vim.api.nvim_win_is_valid(ed.win), "editor closed")
+  T.ok(not vim.api.nvim_buf_is_valid(ed.buf), "scratch buffer wiped")
+end)
+
+T.test("ui: input puts the cursor after the last line of a multi-line default", function()
+  local ed = open_input({ prompt = "Edit comment: ", default = "first\nsecond" })
+  local line, col = unpack(vim.api.nvim_win_get_cursor(ed.win))
+  T.eq(line, 2)
+  T.ok(col >= #'second' - 1, "at the end of the text, not its start")
+  ed.press("n", "q")()
+end)
+
+T.test("ui: input q cancels with nil, once", function()
+  local ed = open_input()
+  vim.api.nvim_buf_set_lines(ed.buf, 0, -1, false, { "half typed" })
+  ed.press("n", "q")()
+  T.eq(ed.got, { calls = 1, text = nil })
+  T.ok(not vim.api.nvim_win_is_valid(ed.win))
+end)
+
+T.test("ui: input: closing the window any other way cancels too", function()
+  local ed = open_input()
+  vim.cmd("q")
+  T.eq(ed.got, { calls = 1, text = nil })
+  T.ok(vim.api.nvim_get_current_win() ~= ed.win, "focus back on the code window")
+end)
+
+T.test("ui: input returns the lines joined and trimmed; empty means nothing typed", function()
+  local ed = open_input()
+  vim.api.nvim_buf_set_lines(ed.buf, 0, -1, false, { "  first", "", "second  ", "" })
+  ed.press("i", "<CR>")()
+  T.eq(ed.got.text, "first\n\nsecond")
+
+  ed = open_input()
+  ed.press("n", "<CR>")()
+  T.eq(ed.got.text, "")
+end)
+
+T.test("ui: input grows to show wrapped lines", function()
+  local ed = open_input()
+  T.eq(vim.api.nvim_win_get_height(ed.win), 1)
+  local width = vim.api.nvim_win_get_width(ed.win)
+  vim.api.nvim_buf_set_lines(ed.buf, 0, -1, false, { string.rep("x", width * 3) })
+  vim.cmd("doautocmd TextChangedI")
+  T.eq(vim.api.nvim_win_get_height(ed.win), 3, "three rows: one per wrapped line")
+  T.eq(vim.api.nvim_win_get_config(ed.win).height, 3)
+  T.ok(vim.api.nvim_win_get_config(ed.win).row < math.floor(vim.o.lines / 2), "re-centred, not pushed down")
+  ed.press("n", "q")()
+end)
+
+T.test("ui: editing from the list opens the editor on the comment; cancelling keeps the row", function()
+  comments.clear()
+  local b = scratch_named({ "x" }, "/tmp/hn-ui-e.lua")
+  comments.add(b, { start_line = 1, end_line = 1 }, "before")
+  local hn = require("rex-nvim")
+  ui.comment_list({ edit = hn.edit_comment, delete = function() end })
+  local list_win, list_buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+  local enter = list_keymap(list_buf, "<CR>")
+  T.ok(enter ~= nil, "expected a <CR> keymap in the comment list")
+  enter()
+  local ed_win, ed_buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+  T.ok(ed_win ~= list_win, "the editor is a new window")
+  T.eq(vim.api.nvim_buf_get_lines(ed_buf, 0, -1, false), { "before" }, "the editor opens on the comment")
+  T.ok(vim.api.nvim_win_get_config(ed_win).zindex > vim.api.nvim_win_get_config(list_win).zindex,
+    "the editor floats above the list")
+  local cancel
+  for _, m in ipairs(vim.api.nvim_buf_get_keymap(ed_buf, "n")) do
+    if m.lhs == "q" then cancel = m.callback end
+  end
+  T.ok(cancel ~= nil, "expected a 'q' keymap in the editor")
+  cancel()
+  T.ok(not vim.api.nvim_win_is_valid(ed_win), "editor closed")
+  T.eq(vim.api.nvim_get_current_win(), list_win, "focus back on the list")
+  T.eq(vim.api.nvim_buf_get_lines(list_buf, 0, -1, false), { ui.comment_row(comments.list()[1]) })
+  T.ok(vim.api.nvim_buf_get_lines(list_buf, 0, 1, false)[1]:find("before", 1, true), "row unchanged")
+  vim.api.nvim_win_close(list_win, true)
+end)
 
 T.test("ui: comment_list renders one line per comment", function()
   comments.clear()

@@ -44,14 +44,14 @@ end)
 T.test("init: comment_line adds a decorated comment via stubbed input", function()
   comments.clear()
   local ui = require("rex-nvim.ui")
-  local orig = ui.input_comment
-  ui.input_comment = function(cb) cb("stub comment") end
+  local orig = ui.input
+  ui.input = function(_, cb) cb("stub comment") end
   local b = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(b, 0, -1, false, { "one", "two" })
   vim.api.nvim_set_current_buf(b)
   vim.api.nvim_win_set_cursor(0, { 2, 0 })
   hn.comment_line()
-  ui.input_comment = orig
+  ui.input = orig
   local l = comments.list()
   T.eq(#l, 1)
   T.eq({ l[1].start_line, l[1].text }, { 2, "stub comment" })
@@ -60,13 +60,13 @@ end)
 T.test("init: comment_range keeps the public line-range API", function()
   comments.clear()
   local ui = require("rex-nvim.ui")
-  local orig = ui.input_comment
-  ui.input_comment = function(cb) cb("stub range") end
+  local orig = ui.input
+  ui.input = function(_, cb) cb("stub range") end
   local b = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(b, 0, -1, false, { "one", "two", "three", "four" })
   vim.api.nvim_set_current_buf(b)
   hn.comment_range(2, 3)
-  ui.input_comment = orig
+  ui.input = orig
   local l = comments.list()
   T.eq(#l, 1)
   T.eq({ l[1].start_line, l[1].end_line, l[1].text }, { 2, 3, "stub range" })
@@ -77,15 +77,15 @@ end)
 T.test("init: comment_selection uses the visual marks", function()
   comments.clear()
   local ui = require("rex-nvim.ui")
-  local orig = ui.input_comment
-  ui.input_comment = function(cb) cb("stub sel") end
+  local orig = ui.input
+  ui.input = function(_, cb) cb("stub sel") end
   local b = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(b, 0, -1, false, { "a", "b", "c", "d" })
   vim.api.nvim_set_current_buf(b)
   vim.api.nvim_buf_set_mark(b, "<", 2, 0, {})
   vim.api.nvim_buf_set_mark(b, ">", 4, 0, {})
   hn.comment_selection()
-  ui.input_comment = orig
+  ui.input = orig
   local list = comments.list()
   T.eq({ list[1].start_line, list[1].end_line }, { 2, 4 })
 end)
@@ -93,15 +93,15 @@ end)
 T.test("init: comment_selection normalizes reversed marks", function()
   comments.clear()
   local ui = require("rex-nvim.ui")
-  local orig = ui.input_comment
-  ui.input_comment = function(cb) cb("stub sel") end
+  local orig = ui.input
+  ui.input = function(_, cb) cb("stub sel") end
   local b = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(b, 0, -1, false, { "a", "b", "c", "d" })
   vim.api.nvim_set_current_buf(b)
   vim.api.nvim_buf_set_mark(b, "<", 4, 0, {})
   vim.api.nvim_buf_set_mark(b, ">", 2, 0, {})
   hn.comment_selection()
-  ui.input_comment = orig
+  ui.input = orig
   local list = comments.list()
   T.eq({ list[1].start_line, list[1].end_line }, { 2, 4 })
 end)
@@ -115,11 +115,16 @@ T.test("init: edit_comment updates text and refreshes its callout", function()
   ui.decorate(id)
   local c = comments.get(id)
 
-  local original_input = vim.ui.input
-  vim.ui.input = function(_, cb) cb("new text") end
-  hn.edit_comment(c)
-  vim.ui.input = original_input
+  local orig = ui.input
+  ui.input = function(opts, cb)
+    T.eq(opts, { prompt = "Edit comment: ", default = "old text" }, "the editor opens on the current text")
+    cb("new text")
+  end
+  local closed = 0
+  hn.edit_comment(c, function() closed = closed + 1 end)
+  ui.input = orig
 
+  T.eq(closed, 1, "on_done fires after the editor closes")
   T.eq(comments.get(id).text, "new text")
   local marks = vim.api.nvim_buf_get_extmarks(b, comments.ns, 0, -1, { details = true })
   local callout_text
@@ -127,6 +132,55 @@ T.test("init: edit_comment updates text and refreshes its callout", function()
     if mark[4].virt_lines then callout_text = mark[4].virt_lines[1][2][1] end
   end
   T.ok(callout_text and callout_text:find("new text", 1, true), "callout shows edited text")
+end)
+
+T.test("init: a cancelled, empty or unchanged edit leaves the comment alone", function()
+  comments.clear()
+  local ui = require("rex-nvim.ui")
+  local b = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, { "alpha" })
+  local id = comments.add(b, { start_line = 1, end_line = 1 }, "keep me")
+  local c = comments.get(id)
+  local orig = ui.input
+  local closed = 0
+  for _, answer in ipairs({ false, "", "   ", "keep me" }) do
+    ui.input = function(_, cb) cb(answer or nil) end
+    hn.edit_comment(c, function() closed = closed + 1 end)
+    T.eq(comments.get(id).text, "keep me", "answer " .. vim.inspect(answer))
+  end
+  ui.input = orig
+  T.eq(closed, 4, "on_done still fires on cancel, so the list can refresh")
+end)
+
+T.test("init: comment_line ignores a cancelled or empty comment", function()
+  comments.clear()
+  local ui = require("rex-nvim.ui")
+  local orig = ui.input
+  ui.input = function(_, cb) cb(nil) end
+  hn.comment_line()
+  ui.input = function(_, cb) cb("   ") end
+  hn.comment_line()
+  ui.input = orig
+  T.eq(comments.list(), {})
+end)
+
+T.test("init: input = 'prompt' keeps vim.ui.input", function()
+  comments.clear()
+  local saved = vim.deepcopy(hn.config)
+  hn.config.input = "prompt"
+  local b = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(b, 0, -1, false, { "one" })
+  vim.api.nvim_set_current_buf(b)
+  local orig = vim.ui.input
+  local seen = {}
+  vim.ui.input = function(opts, cb) seen[#seen + 1] = opts; cb("via prompt") end
+  hn.comment_line()
+  local id = comments.list()[1].id
+  hn.edit_comment(comments.get(id))
+  vim.ui.input = orig
+  hn.config = saved
+  T.eq(seen, { { prompt = "Comment: " }, { prompt = "Edit comment: ", default = "via prompt" } })
+  T.eq(comments.list()[1].text, "via prompt", "an unchanged edit is a no-op")
 end)
 
 T.test("init: send_all formats, dispatches, clears", function()
